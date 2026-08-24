@@ -1,44 +1,43 @@
-// Yahoo Finance (Sadece Ons ve Dolar/TL için - Çok güvenilirdir)
+// Yahoo Finance (Canlı Ons ve Dolar/TL İçin - Bu kaynakta asla engel yoktur)
 async function fetchYahoo(symbol) {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d`;
     const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
     if (!response.ok) throw new Error(`${symbol} Yahoo'dan çekilemedi`);
     const data = await response.json();
     const meta = data.chart.result[0].meta;
-    
-    return {
-        fiyat: meta.regularMarketPrice,
-        prevClose: meta.chartPreviousClose
-    };
+    return { fiyat: meta.regularMarketPrice, prevClose: meta.chartPreviousClose };
 }
 
 exports.handler = async function(event, context) {
     try {
-        // 1. TRADINGVIEW API (Sadece ALTINS1 için - Netlify engeli yoktur)
-        const tvPayload = {
-            symbols: { tickers: ["BIST:ALTINS1"] },
-            columns: ["close", "low", "high", "change_abs", "change"]
-        };
-        
-        const tvRes = await fetch("https://scanner.tradingview.com/turkey/scan", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(tvPayload)
+        // 1. GERİLLA YÖNTEMİ (HTML Scraping): Mynet'ten ALTINS1 Fiyatını Kazıma
+        const mynetRes = await fetch("https://finans.mynet.com/borsa/hisseler/altins1-darphane-altin-sertifikasi/", {
+            headers: { 
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Accept-Language": "tr-TR,tr;q=0.9"
+            }
         });
         
-        if (!tvRes.ok) throw new Error("TradingView API Yanıt Vermedi");
+        if (!mynetRes.ok) throw new Error("Mynet Sayfasına Erişilemedi");
+        const html = await mynetRes.text();
         
-        const tvData = await tvRes.json();
-        // TradingView verileri dizi olarak döner: [fiyat, min, max, tutar_fark, yuzde_fark]
-        const a1Data = tvData.data[0].d; 
+        // Regex Cımbızı: Mynet'in HTML/JSON state kodları arasından "last":80.20 tarzı veriyi çeker
+        const priceMatch = html.match(/"last":\s*([\d.]+)/) || html.match(/class="[^"]*dynamic-price-ALTINS1[^"]*"[^>]*>([\d,]+)/i);
+        
+        let a1Fiyat = 0;
+        if (priceMatch && priceMatch[1]) {
+            a1Fiyat = parseFloat(priceMatch[1].replace(',', '.'));
+        } else {
+            throw new Error("HTML içinde fiyat bulunamadı. Mynet sayfa tasarımını değiştirmiş olabilir.");
+        }
 
-        // 2. YAHOO API (Canlı Ons ve Dolar/TL için)
+        // 2. Canlı Altın ve Dolar Verisini Çekme (Yahoo)
         const [ons, usdtry] = await Promise.all([
             fetchYahoo("XAUUSD=X"),
             fetchYahoo("TRY=X")
         ]);
 
-        // 3. Canlı Gram Altın Hesaplama (Kapalıçarşı marjsız, saf piyasa değeri)
+        // 3. Canlı Gram Altın Hesaplama (Kapalıçarşı Marjsız)
         const ONS_CARPAN = 31.1034768;
         const gramFiyat = (ons.fiyat / ONS_CARPAN) * usdtry.fiyat;
         const gramPrevClose = (ons.prevClose / ONS_CARPAN) * usdtry.prevClose;
@@ -49,26 +48,18 @@ exports.handler = async function(event, context) {
         const onsDiff = ons.fiyat - ons.prevClose;
         const onsDiffRatio = (onsDiff / ons.prevClose) * 100;
 
-        // 4. Veri Paketini Hazırlama
+        // 4. Widget Ön Yüzüne Veriyi Gönderme
         const responseData = {
             altins1: {
-                fiyat: a1Data[0],
-                min: a1Data[1],
-                max: a1Data[2],
-                degisim_tutar: a1Data[3],
-                degisim_yuzde: a1Data[4]
+                fiyat: a1Fiyat,
+                min: a1Fiyat, // Scraping ile detaya inmemek için min/max sabit geçiliyor
+                max: a1Fiyat,
+                degisim_tutar: 0, 
+                degisim_yuzde: 0
             },
             canli: {
-                ons: {
-                    fiyat: ons.fiyat,
-                    degisim_tutar: onsDiff,
-                    degisim_yuzde: onsDiffRatio
-                },
-                gram: {
-                    fiyat: gramFiyat,
-                    degisim_tutar: gramDiff,
-                    degisim_yuzde: gramDiffRatio
-                }
+                ons: { fiyat: ons.fiyat, degisim_tutar: onsDiff, degisim_yuzde: onsDiffRatio },
+                gram: { fiyat: gramFiyat, degisim_tutar: gramDiff, degisim_yuzde: gramDiffRatio }
             }
         };
 
@@ -86,7 +77,7 @@ exports.handler = async function(event, context) {
         return {
             statusCode: 500,
             headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
-            body: JSON.stringify({ error: "Veri API'den çekilemedi", detay: error.message })
+            body: JSON.stringify({ error: "API Kazıma Hatası", detay: error.message })
         };
     }
 };
