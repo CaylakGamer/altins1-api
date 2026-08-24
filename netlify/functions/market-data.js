@@ -1,32 +1,22 @@
-// Yahoo Finance (Sadece Ons ve Dolar/TL İçin - Uluslararası verilerde kusursuzdur)
-async function fetchYahoo(symbol) {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d`;
-    const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!response.ok) throw new Error(`${symbol} verisi alınamadı`);
-    const data = await response.json();
-    const meta = data.chart.result[0].meta;
-    return { fiyat: meta.regularMarketPrice, prevClose: meta.chartPreviousClose };
-}
-
-// Zırhlı Çoklu Kazıyıcı (Bigpara, Google Finance, Mynet)
+// Zırhlı Çoklu Kazıyıcı (Sadece ALTINS1 İçin)
 async function fetchAltins1() {
     const headers = { 
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "Accept-Language": "tr-TR,tr;q=0.9"
     };
 
-    // Kaynak 1: Bigpara (En temiz HTML yapısına sahiptir)
+    // Kaynak 1: Bigpara
     try {
         const res = await fetch("https://bigpara.hurriyet.com.tr/borsa/hisse-fiyatlari/altins1-darphane-altin-sertifikasi-detay/", { headers });
         const html = await res.text();
         const match = html.match(/<span class="value[^>]*>([\d,]+)<\/span>/i);
         if (match && match[1]) {
             const fiyat = parseFloat(match[1].replace(',', '.'));
-            if (fiyat > 50 && fiyat < 150) return fiyat; // Mantık Filtresi
+            if (fiyat > 50 && fiyat < 150) return fiyat; 
         }
     } catch (e) { console.log("Bigpara başarısız"); }
 
-    // Kaynak 2: Google Finance (Arayüzü sabittir, kolay kolay bozulmaz)
+    // Kaynak 2: Google Finance
     try {
         const res = await fetch("https://www.google.com/finance/quote/ALTINS1:IST", { headers });
         const html = await res.text();
@@ -38,7 +28,7 @@ async function fetchAltins1() {
         }
     } catch (e) { console.log("Google Finance başarısız"); }
 
-    // Kaynak 3: Mynet (Genişletilmiş Regex cımbızı ile son çare)
+    // Kaynak 3: Mynet
     try {
         const res = await fetch("https://finans.mynet.com/borsa/hisseler/altins1-darphane-altin-sertifikasi/", { headers });
         const html = await res.text();
@@ -49,41 +39,50 @@ async function fetchAltins1() {
         }
     } catch (e) { console.log("Mynet başarısız"); }
 
-    throw new Error("Tüm kazıma hedefleri (Bigpara, Google, Mynet) tasarım değiştirmiş veya erişilemiyor.");
+    throw new Error("ALTINS1 kazıma hedefleri yanıt vermedi.");
+}
+
+// Canlı Gram ve Ons Altın (GenelPara API - Serbest Piyasa)
+async function fetchCanliAltin() {
+    const res = await fetch("https://api.genelpara.com/embed/altin.json", {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
+    });
+    
+    if (!res.ok) throw new Error("GenelPara API yanıt vermedi");
+    
+    const gpData = await res.json();
+    
+    const gramPrice = parseFloat(gpData.GA.satis);
+    const gramRatio = parseFloat(gpData.GA.degisim);
+    const gramDiff = gramPrice - (gramPrice / (1 + (gramRatio / 100)));
+
+    const onsPrice = parseFloat(gpData.ONS.satis);
+    const onsRatio = parseFloat(gpData.ONS.degisim);
+    const onsDiff = onsPrice - (onsPrice / (1 + (onsRatio / 100)));
+
+    return {
+        ons: { fiyat: onsPrice, degisim_tutar: onsDiff, degisim_yuzde: onsRatio },
+        gram: { fiyat: gramPrice, degisim_tutar: gramDiff, degisim_yuzde: gramRatio }
+    };
 }
 
 exports.handler = async function(event, context) {
     try {
-        // 1. Verileri Paralel Olarak Çek (Performans için aynı anda başlatılır)
-        const [a1Fiyat, ons, usdtry] = await Promise.all([
+        // İki veriyi de eşzamanlı olarak çekiyoruz
+        const [a1Fiyat, canliVeri] = await Promise.all([
             fetchAltins1(),
-            fetchYahoo("XAUUSD=X"),
-            fetchYahoo("TRY=X")
+            fetchCanliAltin()
         ]);
 
-        // 2. Canlı Gram Altın Hesaplama
-        const ONS_CARPAN = 31.1034768;
-        const gramFiyat = (ons.fiyat / ONS_CARPAN) * usdtry.fiyat;
-        const gramPrevClose = (ons.prevClose / ONS_CARPAN) * usdtry.prevClose;
-        
-        const gramDiff = gramFiyat - gramPrevClose;
-        const gramDiffRatio = (gramDiff / gramPrevClose) * 100;
-        const onsDiff = ons.fiyat - ons.prevClose;
-        const onsDiffRatio = (onsDiff / ons.prevClose) * 100;
-
-        // 3. Ön Yüze Gidecek Temiz Paket
         const responseData = {
             altins1: {
                 fiyat: a1Fiyat,
-                min: a1Fiyat, 
+                min: a1Fiyat,
                 max: a1Fiyat,
-                degisim_tutar: 0, // Scraping ile detaylı veri alınmadığı için sıfırlanır
+                degisim_tutar: 0, 
                 degisim_yuzde: 0
             },
-            canli: {
-                ons: { fiyat: ons.fiyat, degisim_tutar: onsDiff, degisim_yuzde: onsDiffRatio },
-                gram: { fiyat: gramFiyat, degisim_tutar: gramDiff, degisim_yuzde: gramDiffRatio }
-            }
+            canli: canliVeri
         };
 
         return {
@@ -100,7 +99,7 @@ exports.handler = async function(event, context) {
         return {
             statusCode: 500,
             headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
-            body: JSON.stringify({ error: "API Kazıma Hatası", detay: error.message })
+            body: JSON.stringify({ error: "API Hatası", detay: error.message })
         };
     }
 };
