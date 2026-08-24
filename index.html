@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Altın Marj Takip</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --card-bg: #1e1e1e;
+            --text-main: #ffffff;
+            --text-muted: #888888;
+            --up-color: #00e676;
+            --down-color: #ff5252;
+            --border-color: #333333;
+        }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg-color); color: var(--text-main); margin: 0; padding: 15px; display: flex; flex-direction: column; gap: 20px; }
+        .header-controls { display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); padding: 10px 15px; border-radius: 8px; border: 1px solid var(--border-color); }
+        button { background: #2a2a2a; color: var(--text-main); border: 1px solid var(--border-color); padding: 8px 15px; border-radius: 5px; font-size: 14px; cursor: pointer; }
+        .section-title { font-size: 14px; color: var(--text-muted); text-transform: uppercase; border-bottom: 1px solid var(--border-color); padding-bottom: 5px; margin-bottom: 10px; }
+        .grid-container { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; }
+        .card { background: var(--card-bg); padding: 15px; border-radius: 10px; border: 1px solid var(--border-color); display: flex; flex-direction: column; }
+        
+        .card-title { font-size: 12px; color: var(--text-muted); margin-bottom: 5px; }
+        .price-container { display: flex; align-items: baseline; gap: 10px; margin-bottom: 5px; }
+        .card-value { font-size: 20px; font-weight: bold; }
+        .change-value { font-size: 13px; font-weight: bold; }
+        .high-low { font-size: 11px; color: var(--text-muted); display: flex; justify-content: space-between; border-top: 1px dashed #333; padding-top: 5px; margin-top: 5px;}
+        
+        .up { color: var(--up-color); }
+        .down { color: var(--down-color); }
+        .full-width { grid-column: span 2; }
+        .timestamp { font-size: 11px; color: var(--text-muted); text-align: right; margin-top: -10px; }
+    </style>
+</head>
+<body>
+
+    <div class="header-controls">
+        <div style="font-size: 12px; color: var(--up-color);">● Canlı Veri Akışı Aktif</div>
+        <button id="manualRefresh">🔄 Yenile</button>
+    </div>
+    
+    <div class="timestamp" id="lastUpdate">Son Güncelleme: --:--:--</div>
+
+    <!-- ANLIK BÖLÜM -->
+    <div>
+        <div class="section-title">Anlık Piyasa & Canlı Marj</div>
+        <div class="grid-container">
+            <div class="card" id="card-l-gram">
+                <span class="card-title">Canlı Gram Altın</span>
+                <div class="price-container">
+                    <span class="card-value" id="val-l-gram">- ₺</span>
+                    <span class="change-value" id="change-l-gram">-</span>
+                </div>
+            </div>
+            <div class="card" id="card-l-ons">
+                <span class="card-title">Canlı Ons Altın</span>
+                <div class="price-container">
+                    <span class="card-value" id="val-l-ons">- $</span>
+                    <span class="change-value" id="change-l-ons">-</span>
+                </div>
+            </div>
+            <div class="card full-width" id="card-l-makas">
+                <span class="card-title">Canlı Gram vs ALTINS1 (15Dk) Marjı</span>
+                <div class="price-container">
+                    <span class="card-value" id="val-l-makas" style="font-size: 24px;">-</span>
+                </div>
+                <div class="high-low" style="justify-content: center;">(1 ALTINS1 = 0.01 Gram Altın baz alınmıştır)</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 15 DK GECİKMELİ BÖLÜM (BIST) -->
+    <div style="margin-top: 10px;">
+        <div class="section-title">15 Dakika Gecikmeli Piyasa (BIST)</div>
+        <div class="grid-container">
+            <div class="card" id="card-d-altins1">
+                <span class="card-title">ALTINS1</span>
+                <div class="price-container">
+                    <span class="card-value" id="val-d-altins1">- ₺</span>
+                    <span class="change-value" id="change-d-altins1">-</span>
+                </div>
+                <div class="high-low"><span>Min: <span id="min-d-altins1">-</span></span><span>Max: <span id="max-d-altins1">-</span></span></div>
+            </div>
+            <div class="card" id="card-d-makas">
+                <span class="card-title">Makas (BIST İçi)</span>
+                <span class="card-value" id="val-d-makas" style="margin-top:5px;">-</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function formatChange(val, ratio, currency) {
+            const isUp = val >= 0;
+            const sign = isUp ? '+' : '';
+            const colorClass = isUp ? 'up' : 'down';
+            return `<span class="${colorClass}">${sign}${val.toFixed(2)} ${currency} (%${sign}${ratio.toFixed(2)})</span>`;
+        }
+
+        async function fetchMarketData() {
+            try {
+                // Netlify Fonksiyonunu Çağırıyoruz
+                const response = await fetch('/.netlify/functions/market-data');
+                const data = await response.json();
+
+                // Verileri Değişkenlere Aktar
+                const a1 = data.altins1;
+                const c_gram = data.canli.gram;
+                const c_ons = data.canli.ons;
+
+                // ALTINS1 Yazdırma
+                document.getElementById('val-d-altins1').innerText = a1.fiyat.toFixed(2) + " ₺";
+                document.getElementById('change-d-altins1').innerHTML = formatChange(a1.degisim_tutar, a1.degisim_yuzde, '₺');
+                document.getElementById('min-d-altins1').innerText = a1.min.toFixed(2);
+                document.getElementById('max-d-altins1').innerText = a1.max.toFixed(2);
+
+                // Canlı Gram Yazdırma
+                document.getElementById('val-l-gram').innerText = c_gram.fiyat.toFixed(2) + " ₺";
+                document.getElementById('change-l-gram').innerHTML = formatChange(c_gram.degisim_tutar, c_gram.degisim_yuzde, '₺');
+
+                // Canlı Ons Yazdırma
+                document.getElementById('val-l-ons').innerText = c_ons.fiyat.toFixed(2) + " $";
+                document.getElementById('change-l-ons').innerHTML = formatChange(c_ons.degisim_tutar, c_ons.degisim_yuzde, '$');
+
+                // Makas Hesaplama (1 ALTINS1 = 0.01 Gram)
+                const d_AltinGramKarsiligi = a1.fiyat * 100;
+                
+                // Canlı Makas (Güncel Gram'a Göre)
+                const l_MakasTutar = (d_AltinGramKarsiligi - c_gram.fiyat).toFixed(2);
+                const l_MakasYuzde = ((l_MakasTutar / c_gram.fiyat) * 100).toFixed(2);
+                
+                const lMakasEl = document.getElementById('val-l-makas');
+                lMakasEl.innerText = `${l_MakasTutar > 0 ? '+' : ''}${l_MakasTutar} ₺ (%${l_MakasYuzde})`;
+                lMakasEl.className = 'card-value ' + (l_MakasTutar >= 0 ? 'up' : 'down');
+
+                // Zaman Damgası
+                document.getElementById('lastUpdate').innerText = "Son Güncelleme: " + new Date().toLocaleTimeString('tr-TR');
+
+            } catch (error) {
+                console.error("API Bağlantı Hatası:", error);
+            }
+        }
+
+        document.getElementById('manualRefresh').addEventListener('click', () => {
+            document.getElementById('manualRefresh').innerText = "⏳";
+            fetchMarketData().then(() => { document.getElementById('manualRefresh').innerText = "🔄 Yenile"; });
+        });
+        
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") fetchMarketData();
+        });
+
+        // Uygulama açılışında ve her 10 saniyede bir çalıştır (Netlify kotalarını yormamak için 10 sn idealdir)
+        fetchMarketData();
+        setInterval(fetchMarketData, 10000);
+    </script>
+</body>
+</html>
