@@ -1,51 +1,85 @@
+// Yahoo Finance'ten veri çekmek için yardımcı fonksiyon
+async function fetchYahoo(symbol) {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d`;
+    const response = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0" }
+    });
+    
+    if (!response.ok) throw new Error(`${symbol} verisi çekilemedi`);
+    
+    const data = await response.json();
+    const meta = data.chart.result[0].meta;
+    
+    const price = meta.regularMarketPrice;
+    const prevClose = meta.chartPreviousClose;
+    const diff = price - prevClose;
+    const diffRatio = (diff / prevClose) * 100;
+    
+    return {
+        fiyat: price,
+        min: meta.regularMarketDayLow || price,
+        max: meta.regularMarketDayHigh || price,
+        degisim_tutar: diff,
+        degisim_yuzde: diffRatio,
+        prevClose: prevClose
+    };
+}
+
 exports.handler = async function(event, context) {
     try {
-        // 1. ALTINS1 (Mynet API)
-        const mynetRes = await fetch("https://finans.mynet.com/borsa/api/quotes/ALTINS1/");
-        const mynetData = await mynetRes.json();
+        // 1. Verileri Yahoo'dan Paralel Olarak Çek (Çok daha hızlı çalışır)
+        const [altins1, ons, usdtry] = await Promise.all([
+            fetchYahoo("ALTINS1.IS"),
+            fetchYahoo("XAUUSD=X"),
+            fetchYahoo("TRY=X")
+        ]);
+
+        // 2. Anlık Gram Altın Hesaplama Formülü: (Ons / 31.1034768) * Dolar Kur
+        const ONS_CARPAN = 31.1034768;
+        const gramFiyat = (ons.fiyat / ONS_CARPAN) * usdtry.fiyat;
+        const gramPrevClose = (ons.prevClose / ONS_CARPAN) * usdtry.prevClose;
         
-        const altins1Price = parseFloat(mynetData.session.last);
-        const altins1Min = parseFloat(mynetData.session.low);
-        const altins1Max = parseFloat(mynetData.session.high);
-        const altins1Diff = parseFloat(mynetData.session.difference);
-        const altins1DiffRatio = parseFloat(mynetData.session.differenceRatio);
+        const gramDiff = gramFiyat - gramPrevClose;
+        const gramDiffRatio = (gramDiff / gramPrevClose) * 100;
 
-        // 2. Canlı Gram ve Ons (GenelPara)
-        const gpRes = await fetch("https://api.genelpara.com/embed/altin.json");
-        const gpData = await gpRes.json();
-        
-        const gramPrice = parseFloat(gpData.GA.satis);
-        const gramDiffRatio = parseFloat(gpData.GA.degisim);
-        // GenelPara tutar değişimi vermez, oran üzerinden biz hesaplıyoruz
-        const gramDiff = (gramPrice - (gramPrice / (1 + (gramDiffRatio / 100)))).toFixed(2);
-
-        const onsPrice = parseFloat(gpData.ONS.satis);
-        const onsDiffRatio = parseFloat(gpData.ONS.degisim);
-        const onsDiff = (onsPrice - (onsPrice / (1 + (onsDiffRatio / 100)))).toFixed(2);
-
+        // 3. Ön Yüze Gönderilecek Veri Paketi
         const responseData = {
             altins1: {
-                fiyat: altins1Price,
-                min: altins1Min,
-                max: altins1Max,
-                degisim_tutar: altins1Diff,
-                degisim_yuzde: altins1DiffRatio
+                fiyat: altins1.fiyat,
+                min: altins1.min,
+                max: altins1.max,
+                degisim_tutar: altins1.degisim_tutar,
+                degisim_yuzde: altins1.degisim_yuzde
             },
             canli: {
-                gram: { fiyat: gramPrice, degisim_tutar: parseFloat(gramDiff), degisim_yuzde: gramDiffRatio },
-                ons: { fiyat: onsPrice, degisim_tutar: parseFloat(onsDiff), degisim_yuzde: onsDiffRatio }
+                ons: {
+                    fiyat: ons.fiyat,
+                    degisim_tutar: ons.degisim_tutar,
+                    degisim_yuzde: ons.degisim_yuzde
+                },
+                gram: {
+                    fiyat: gramFiyat,
+                    degisim_tutar: gramDiff,
+                    degisim_yuzde: gramDiffRatio
+                }
             }
         };
 
         return {
             statusCode: 200,
-            headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
+            headers: { 
+                "Access-Control-Allow-Origin": "*", 
+                "Content-Type": "application/json",
+                "Cache-Control": "no-cache"
+            },
             body: JSON.stringify(responseData)
         };
+        
     } catch (error) {
         return {
             statusCode: 500,
-            body: JSON.stringify({ error: "Veri çekilirken hata oluştu." })
+            headers: { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" },
+            body: JSON.stringify({ error: "Veri API'den çekilemedi", detay: error.message })
         };
     }
 };
