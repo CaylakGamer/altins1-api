@@ -67,7 +67,7 @@ async function fetchCanliAltin() {
         gram: { fiyat: gramPrice, degisim_tutar: gramDiff, degisim_yuzde: gramRatio }
     };
 }
-}
+
 
 exports.handler = async function(event, context) {
     try {
