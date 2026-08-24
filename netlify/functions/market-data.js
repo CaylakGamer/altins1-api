@@ -42,15 +42,17 @@ async function fetchAltins1() {
     throw new Error("ALTINS1 kazıma hedefleri yanıt vermedi.");
 }
 
-// Canlı Gram ve Ons Altın (GenelPara API - Serbest Piyasa)
+// Canlı Gram ve Ons Altın (Proxy Tünelli)
 async function fetchCanliAltin() {
-    const res = await fetch("https://api.genelpara.com/embed/altin.json", {
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
-    });
+    // Doğrudan istek atmak yerine açık proxy tüneli kullanıyoruz
+    const targetUrl = "https://api.genelpara.com/embed/altin.json";
+    const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`;
     
-    if (!res.ok) throw new Error("GenelPara API yanıt vermedi");
+    const res = await fetch(proxyUrl);
+    if (!res.ok) throw new Error("Proxy tüneli yanıt vermedi");
     
-    const gpData = await res.json();
+    const wrapper = await res.json();
+    const gpData = JSON.parse(wrapper.contents);
     
     const gramPrice = parseFloat(gpData.GA.satis);
     const gramRatio = parseFloat(gpData.GA.degisim);
@@ -64,6 +66,7 @@ async function fetchCanliAltin() {
         ons: { fiyat: onsPrice, degisim_tutar: onsDiff, degisim_yuzde: onsRatio },
         gram: { fiyat: gramPrice, degisim_tutar: gramDiff, degisim_yuzde: gramRatio }
     };
+}
 }
 
 exports.handler = async function(event, context) {
